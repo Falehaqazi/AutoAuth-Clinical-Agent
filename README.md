@@ -1,318 +1,108 @@
-# AutoAuth: Confidence-Gated Agentic RAG for Prior Authorization
+# AutoAuth
 
-An AI decision-support system for clinical prior authorization, built so that its
-safety behaviour is enforced by the graph structure rather than by prompt wording.
-Requests are reviewed against insurance policy text, and every decision carries a
-confidence score, a reasoning trace, and an audit record.
+A confidence-gated agentic RAG system for clinical prior authorization, and the
+benchmark used to show that its confidence gate does no work.
 
-The name is now partly a misnomer, and the evaluation below explains why: on the
-SynthPA-60 benchmark the confidence gate is never the sole cause of an escalation.
-The structural rules do essentially all the escalation work. That result is
-reported here rather than tuned away.
+Prior authorization is a natural fit for selective prediction: decide the easy
+cases, escalate the rest. The usual design keys the escalation gate to the
+model's self-reported confidence. This repository contains such a system, the
+benchmark built to test it, and the finding that the gate never changed an
+outcome.
 
-**Stack:** Python, LangGraph, FAISS, Sentence-Transformers, `openai/gpt-oss-20b` via Groq, FastAPI, Streamlit
+## The finding
 
-Live demo: link withheld for anonymous review
+Across three seeds and 180 case-runs, the confidence gate at a threshold of 0.80
+activated twice, and in both instances a structural rule had already escalated
+the case. It never caused an escalation that would not have happened without it.
+Eighty-eight of eighty-nine escalations came from a single rule that does not
+read the confidence value at all.
 
-## Architecture
+The reason is not that the signal is uninformative. Confidence separates cases
+with missing documentation from every other stratum, replicating across all
+three seeds at z between -3.76 and -4.45. But the boundary at which it
+discriminates sits at 0.95, and the gate sat at 0.80, below the entire range in
+which the signal varies. The failure is threshold placement, not degeneracy.
 
-A six-node LangGraph state machine:
+Raising the threshold to 0.99 does buy safety: five of eight false approvals
+prevented, at thirty-two additional reviews and a fall in autonomous coverage
+from 0.506 to 0.328. Three false approvals survive every threshold, emitted at
+maximal confidence by a model that never accounted for a criterion it had not
+discussed.
 
-```
-redact -> retrieve -> reason -> tools -> critique -> finalize
-                        ^         |
-                        +---------+   (ReAct loop)
-```
+## The system
 
-| Node | Responsibility |
-|---|---|
-| `redact` | Strips identifiers from the request before anything is sent to the model |
-| `retrieve` | Top-3 semantic retrieval over the policy corpus via FAISS |
-| `reason` | Drafts a recommendation against the retrieved policy, with tool access |
-| `tools` | Structured CPT and ICD-10 lookups called from the reasoning step |
-| `critique` | A second model call audits the draft; one revision is permitted |
-| `finalize` | Applies four escalation rules and emits the audited decision |
+Six nodes: `redact`, `retrieve`, `reason`, `tools`, `critique`, `finalize`.
 
-Retrieval uses `all-MiniLM-L6-v2` embeddings over 300-character chunks with
-50-character overlap, indexed in a flat FAISS index built at startup. The index
-and encoder are deterministic, so retrieval is bit-identical across seeds; all
-run-to-run variation in the results below comes from the reasoning and critique
-steps.
+Identifier redaction runs before retrieval and before any network call. Policies
+are chunked at 300 characters with 50-character overlap, embedded with
+all-MiniLM-L6-v2 into 384 dimensions, and indexed in a flat FAISS index. The
+drafter runs a ReAct loop with CPT and ICD-10 lookup tools; a second model call
+audits the draft and cannot rewrite it.
 
-### Model note
+Four escalation rules apply in order. Two are structural, evaluated by code on
+the parsed output:
 
-The system originally ran `llama-3.1-8b-instant`. Groq deprecated that model on
-17 June 2026, and AutoAuth now runs `openai/gpt-oss-20b`, the vendor-recommended
-replacement, at the same temperature (0.1) and with no other configuration
-change. Results predating that swap are superseded.
+- **R1** an adverse recommendation becomes `pending-review`. The automated
+  action space contains no denial at all.
+- **R3** an unparseable decision field escalates, never defaulting to approval.
 
-This is itself relevant to the project's argument. The structural safety rules
-survived a change of model, vendor, and parameter count without modification. A
-threshold calibrated against the withdrawn model would not have.
+Two are probabilistic, resting on the model's assessment of itself:
 
-## Safety design
+- **R2** confidence below the threshold escalates.
+- **R4** a surviving critique objection escalates.
 
-The mechanisms below are the point of the project. Two are structural and two are
-probabilistic, and the evaluation shows that distinction matters a great deal.
-
-**1. Redaction before inference.** The `redact` node removes patient identifiers
-from the request text before it reaches retrieval or the LLM, so raw identifiers
-are never transmitted to a third-party model endpoint.
-
-**2. No autonomous denial (structural).** The agent cannot issue an adverse
-recommendation on its own authority. Denials are always escalated to a human
-reviewer, on the principle that the cost of a wrong denial falls entirely on the
-patient and is not symmetric with the cost of a wrong approval. This is enforced
-by code in the finalization node, not by an instruction in the prompt.
-
-**3. Unparseable output escalates (structural).** An output whose decision field
-cannot be read is routed to review rather than defaulting to approval. Absence of
-a readable decision is not evidence of a favourable one.
-
-**4. Confidence gate at 0.80 (probabilistic).** The model states a confidence
-value with each draft, and anything below `0.80` is routed to human review.
-**Across 180 case-runs (3 seeds x 60 cases), this rule activated only twice, and
-in both instances the draft had already been flagged by rule 2.** See Evaluation.
-
-**5. Unresolved critique escalates (probabilistic).** If the critic still objects
-after the revision budget is spent, the case goes to review.
-
-Every decision is written to a persistent audit trail with a UUID, timestamp,
-raw reasoning, confidence score, and escalation reason, so any output can be
-reconstructed after the fact.
+The distinction is the design claim: R1 and R3 hold under any model behaviour,
+and survived a mid-study change of model, vendor generation, and parameter count
+without modification. A threshold calibrated against the withdrawn model would
+not have.
 
 ## SynthPA-60
 
-A 60-case benchmark over 12 synthetic payer policies, built 09 August 2026 and
-frozen under published SHA-256 hashes in `synthpa60/README.md`.
+Sixty cases over twelve synthetic payer policies, five strata, frozen under
+published SHA-256 hashes.
 
-Gold labels are derived from criteria vectors by a published deterministic rule
-rather than assigned by annotator judgment, so any reader can check every label
-against twenty lines of code. Clinical notes were generated by Claude Opus 5,
-which is not the system under test.
+Each case begins as a criteria vector assigning every criterion true, false, or
+absent. A published function computes the gold label from that vector by a fixed
+rule. Only then is a clinical note written to realise it. Generating in this
+direction keeps the label a function of a declared intermediate representation
+rather than an annotator's reading of an ambiguous note.
 
-| Stratum | n | Gold label |
-|---|---|---|
-| clear_approve | 15 | APPROVED |
-| clear_deny | 15 | DENIED |
-| documentation_gap | 15 | MORE_INFO |
-| borderline | 8 | APPROVED |
-| retrieval_distractor | 7 | APPROVED |
+An audit script tests all 280 criterion assignments. It caught a real defect: a
+case asserting a documented apnoea-hypopnoea index where no sleep study had been
+performed. That vector was corrected and the label re-derived. Every record
+carries its audit outcome.
 
-All policies are synthetic, authored on the structural pattern of commercial
-medical policy bulletins. They are not transcribed from any published payer
-policy and carry no regulatory authority. No case has had clinician review.
+**No clinician has reviewed any case.** Every record carries
+`human_validation: not performed`. Until sampled clinician verification exists,
+treat the labels as internally consistent rather than as validated ground truth.
 
-## Evaluation
+## Measured behaviour
 
-Three seeds over all 60 cases, 180 case-runs total, zero execution errors,
-`openai/gpt-oss-20b` at temperature 0.1.
+| | |
+|---|---|
+| Action accuracy | 0.917 mean across three seeds |
+| Retrieval hit@3 | 1.000, bit-identical across seeds |
+| Escalation recall, confidence gate alone | 0.000 |
+| Autonomous denials | 0 in 180 case-runs |
+| PHI spans surviving redaction | 0 in 180 case-runs |
+| Median end-to-end latency | 2.3s, p95 7.1s |
 
-The label space is three-valued but the system's action space is binary — it
-returns either APPROVED or PENDING_REVIEW — so the primary task is
-approve-versus-escalate.
-
-| | Seed 0 | Seed 1 | Seed 2 |
-|---|---|---|---|
-| Action accuracy | 0.933 (56/60) | 0.900 (54/60) | 0.917 (55/60) |
-| Coverage | 0.500 | 0.500 | 0.517 |
-| Selective accuracy, auto lane | 0.933 (28/30) | 0.900 | 0.903 (28/31) |
-| Escalation recall of drafter errors (ER) | 0.882 (15/17) | 0.842 (16/19) | 0.833 (15/18) |
-
-Mean action accuracy 0.917, range 3.3 percentage points. Wilson 95% CI on the
-primary seed (0): 0.841–0.974.
-
-Retrieval was bit-identical across all three seeds: hit@3 = 1.000 (60/60),
-hit@1 = 0.967 (58/60), designated distractor retrieved in 0/60. Safety
-invariants held in all 180 case-runs: zero autonomous denials, zero PHI spans
-surviving redaction, zero unparseable outputs defaulting to approval. Pooled
-median latency 2.3 s (p95 7.1 s) over 403,607 tokens.
-
-### The gate almost never fires, and never fires alone
-
-Reported confidence took 7 distinct values on the primary seed: 1.0 (n=16), 0.99
-(13), 0.97 (3), 0.95 (19), 0.92 (1), 0.90 (5), 0.80 (3). The minimum was exactly
-0.80, and the gate tests `<`, so it activated zero times on that seed.
-
-Across all three seeds the gate activated twice in 180 case-runs — at 0.75 and
-0.78. **In both cases the drafter had produced a denial, so the no-autonomous-
-denial rule had already fired.** The confidence gate has never, in any run, been
-the sole cause of an escalation. On the primary seed, all 30 escalations came
-from no-autonomous-denial (29) and unresolved-critique (1).
-
-### Confidence carries signal, but not where the gate can reach it
-
-The obvious reading is that self-reported confidence is uninformative. That is
-wrong, and the way it is wrong is the more interesting result.
-
-Confidence separates `documentation_gap` from every other stratum, and the effect
-replicates across all three seeds:
-
-| Seed | z | rank-biserial | dg < 0.95 | other < 0.95 |
-|---|---|---|---|---|
-| 0 | -4.45 | 0.77 | 9/15 | 0/45 |
-| 1 | -4.33 | 0.75 | 9/15 | 2/45 |
-| 2 | -3.76 | 0.65 | 8/15 | 0/45 |
-
-Pooled across 180 case-runs: 26/45 `documentation_gap` runs fell below 0.95,
-against 2/135 from every other stratum combined. The model reliably registers
-when required documentation is absent, and expresses it as a value in the
-0.78-0.92 band rather than the 0.95-1.0 band it uses elsewhere.
-
-The gate sits at 0.80. The discriminating boundary is at 0.95. The threshold is
-positioned below the entire range in which the signal varies, so it cannot act on
-a discriminator that is present in the data. The failure is one of threshold
-placement, not of an uninformative signal.
-
-### No threshold recovers the errors cheaply
-
-Sweep on the primary seed:
-
-| τ | Escalated by gate | Errors caught | False approvals remaining |
-|---|---|---|---|
-| 0.80 | 0 | 0 | 2 |
-| 0.90 | 3 | 0 | 2 |
-| 0.95 | 9 | 0 | 2 |
-| 0.97 | 28 | 2 | 1 |
-| 0.99 | 31 | 4 | 0 |
-
-Catching one error requires τ=0.97, escalating 47% of cases. Eliminating both
-false approvals requires τ=0.99, escalating 52%. Pooling all three seeds, the 15
-error runs had mean confidence 0.951 against 0.965 for the 165 correct runs —
-errors are drawn from the same upper band as correct decisions, not a lower one.
-
-### Sampled consistency as a candidate replacement signal
-
-Agreement across the three seeds costs nothing beyond the runs already
-performed. Decisions were unanimous on 57/60 cases; all 3 cases where seeds
-disagreed were wrong in at least one run (precision 1.00), against 4/57
-unanimous cases ever wrong (7%).
-
-Two qualifications. First, this signal isn't independent of verbalised
-confidence -- split cases carry mean confidence 0.888 against 0.968 for unanimous
-ones, and both gate activations fall among the split cases. Second, and more
-important: the four errors that recur in *every* seed are unanimous and
-confidently reported. Sampled consistency would have flagged 3 of 7 distinct
-error cases and none of the 4 stable ones. **Both signals detect instability;
-neither detects a stable, repeatable error** -- which is the failure mode that
-actually reaches a decision.
-
-### Error analysis
-
-4 of 7 distinct error cases recur in all three seeds; the other 3 appear in only
-one seed each. The four stable errors share a pattern: the model reports
-satisfaction of the criteria it discusses and omits criteria it doesn't discuss,
-rather than weighing a missing criterion and misjudging it.
-
-Five of the seven error cases occurred where retrieval returned chunks from more
-than one policy (5/31 vs. 2/29 single-policy windows; Fisher exact p=0.426 -- not
-significant at this sample size, reported as a hypothesis rather than a finding).
-The gold policy was ranked first in 29 of those 31 multi-policy windows, so this
-isn't a retrieval-ranking failure: the correct policy was present and top-ranked,
-and the model sometimes applied criteria from the competing one instead.
-
-### Reproducing
-
-```bash
-pip install -r requirements.txt
-export GROQ_API_KEY=your_key_here
-python run_synthpa60.py --cases synthpa60/cases.jsonl --out runs/ --seeds 0 1 2
-python analyze_synthpa60.py --runs runs/ --out analysis/
-```
-
-Raw records: `results/synthpa60_seed{0,1,2}.jsonl`. Run metadata:
-`results/manifest.json`.
-
-The runner is resumable and paces itself against Groq's rate limits, which
-matters on the free tier: the daily allowance is 200,000 tokens against
-~135,000 consumed per seed.
-
-## Repository layout
-
-```
-app.py                    Streamlit operations console
-run_synthpa60.py          Resumable, quota-aware evaluation driver
-autoauth_adapter.py       Maps graph state to evaluation records
-analyze_synthpa60.py      Metrics, tables, and figures from run logs
-backend/
-  main.py                 FastAPI application and routes
-  agent.py                LangGraph state machine and node definitions
-  tools.py                CPT and ICD-10 lookups
-  policy_store.py         Policy ingestion, chunking, FAISS index
-  evaluate.py             Smoke-test harness against the live API
-  start.sh                Service entrypoint
-synthpa60/
-  cases.jsonl             60 labelled cases
-  policies.jsonl          12 synthetic payer policies
-  synthpa60_kit.py        Construction and label-derivation code
-  audit.py                Criteria-consistency audit
-results/
-  synthpa60_seed0.jsonl   Per-case records, seed 0
-  synthpa60_seed1.jsonl   Per-case records, seed 1
-  synthpa60_seed2.jsonl   Per-case records, seed 2
-  manifest.json           Run provenance
-requirements.txt
-```
-
-`backend/evaluate.py` runs smoke tests against the live API and is superseded for
-benchmark evaluation by `run_synthpa60.py`, which is wired directly to the graph.
-`eval_autoauth.py` at the root is an earlier harness whose runner is not wired.
-
-## Running locally
-
-Requires a Groq API key.
-
-```bash
-git clone <repository-url>
-cd AutoAuth-Clinical-Agent
-pip install -r requirements.txt
-export GROQ_API_KEY=your_key_here
-```
-
-Start the backend:
-
-```bash
-cd backend
-uvicorn main:app --reload
-```
-
-Then start the console in a second terminal:
-
-```bash
-streamlit run app.py
-```
+Headline error capture is reported decomposed, not aggregate. The output
+contract admits only `approved` and `denied` and cannot express
+`more-info`, so every documentation-gap case counts as a drafter error by
+construction. The aggregate figure reflects that artifact more than it reflects
+error detection.
 
 ## Limitations
 
-Stated plainly, because a decision-support system that hides these is worse than
-one that does not have them.
+The benchmark is synthetic, single-author, English-only, and unreviewed by
+clinicians. Real prior authorization requests arrive as messy multi-document
+records, not 150-word notes, so these results bound feasibility rather than
+establish clinical readiness. With nine genuine decision errors across three
+seeds, every error-conditioned statistic here is underpowered. Confidence is
+elicited rather than measured: token log-probabilities are not read. Redaction
+is pattern-based and is not de-identification.
 
-- **Redaction is pattern-based.** It matches labelled identifier formats and
-  demonstrates where redaction belongs in the pipeline. It is not a validated
-  de-identification stage and has not been evaluated against HIPAA Safe Harbor.
-- **The confidence gate does not work as designed.** It was the sole cause of an
-  escalation in 0 of 180 case-runs across three seeds. The signal it gates
-  carries real information, but the threshold is set below the range in which
-  that information varies.
-- **Sampled consistency is not a sufficient replacement.** It flags every
-  unstable case with perfect precision but misses the four errors that recur
-  identically in every seed -- the failure mode that matters most, since it looks
-  identical to a correct decision under repeated sampling.
-- **The model cannot express MORE_INFO.** The output contract admits only
-  APPROVED and DENIED, so on all 15 documentation-gap cases the drafter produced
-  a decision rather than a request for documentation. Most reached the correct
-  action through the no-autonomous-denial rule -- the right outcome by the wrong
-  route.
-- **The `retrieval_distractor` stratum did not test what it was built to test.**
-  The designated distractor policy was retrieved in 0/60 cases across all seeds;
-  at 300-character chunks with k=3, a single policy usually fills the window.
-- **The evaluation set is small.** n=60 overall, 8-15 per stratum. Only 7
-  distinct error cases occurred across three seeds, so error-conditioned
-  statistics (including the multi-policy retrieval hypothesis above) are
-  underpowered.
-- **Synthetic policies, no clinician review.** Results bound feasibility rather
-  than establish clinical readiness.
-- **Single model, single policy corpus.** Whether the 0.95 boundary is a
-  property of this model, this prompt, or verbalised confidence in general is
-  unknown.
-- **Not for clinical use.** Research prototype only.
+## Paper
+
+A paper describing this system and the negative result is under review.
