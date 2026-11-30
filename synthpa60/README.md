@@ -12,12 +12,20 @@ cases_plan.jsonl the criteria vectors before notes were attached (audit trail)
 synthpa60_kit.py derive_label(), the stratified planner, and the validator
 ```
 
-Freeze hashes at construction:
+Frozen hashes of the files used in every evaluation run (also recorded in
+`results/manifest.json`):
 
 ```
 policies.jsonl  sha256 9f269eb10a7fed0c5c3a6f5bb3dec648cc86ced8f5f51737abb8254bcada4b40
-cases.jsonl     sha256 37fa82b4256918495b1d6133561c8d12e74c319fb8f34c7e6eb6902205d2684d
+cases.jsonl     sha256 cc9e3327358bbdd0982debc968d1f73a06ed38cfb9c1958ca4da5fb7e0f3a8c8
 ```
+
+The construction-time hash of `cases.jsonl` (37fa82b4...) predates the C058
+correction and the audit fields, and no reported run used that version.
+
+Known issue: in C055 the note leaves R2 undocumented and documents R3, the
+reverse of its vector. The gold label (MORE_INFO) is the same either way, and
+the file is left unchanged so that every run used the same version.
 
 ## Composition
 
@@ -32,7 +40,7 @@ cases.jsonl     sha256 37fa82b4256918495b1d6133561c8d12e74c319fb8f34c7e6eb690220
 Labels: 30 APPROVED, 15 DENIED, 15 MORE_INFO. Five cases per policy across all
 12 policies. Notes run 140–183 words.
 
-`borderline` cases sit exactly on a stated threshold — conservative therapy at
+`borderline` cases sit at or near a stated threshold — conservative therapy at
 precisely three months, AHI of exactly 15.0, an ABI of 0.90 at the lower bound of
 normal. These are where a confidence-gated system should hesitate, and they are
 the reason the risk-coverage curve is informative rather than flat.
@@ -48,9 +56,10 @@ first, then `derive_label()` computed the label from it by a published rule:
 
 1. Any exclusion affirmatively met → DENIED
 2. Any required criterion affirmatively unmet → DENIED
-3. Any load-bearing criterion undocumented → MORE_INFO
-4. `any_of` group with nothing true → DENIED
-5. Otherwise → APPROVED
+3. Any required criterion undocumented → MORE_INFO
+4. `any_of` group with nothing true → MORE_INFO if any member is undocumented, otherwise DENIED
+5. Any exclusion undocumented → MORE_INFO
+6. Otherwise → APPROVED
 
 The note was then written to realise that vector. Generating in this direction —
 vector first, prose second — means the label cannot inherit an annotator's

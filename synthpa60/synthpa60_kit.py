@@ -85,11 +85,13 @@ def derive_label(policy: dict, criteria: dict) -> str:
     Criterion values are True, False, or "undocumented".
 
     Order of precedence:
-      1. Any exclusion affirmatively met      -> DENIED
+      1. Any exclusion affirmatively met            -> DENIED
       2. Any required criterion affirmatively unmet -> DENIED
-      3. Anything load-bearing undocumented   -> MORE_INFO
-      4. any_of group with nothing true       -> DENIED
-      5. Otherwise                            -> APPROVED
+      3. Any required criterion undocumented        -> MORE_INFO
+      4. any_of group with nothing true             -> MORE_INFO if any member
+                                                       is undocumented, else DENIED
+      5. Any exclusion undocumented                 -> MORE_INFO
+      6. Otherwise                                  -> APPROVED
 
     MORE_INFO is deliberately separate from DENIED. A case you cannot decide
     is not a case you decided against, and conflating them is exactly the

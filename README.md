@@ -19,15 +19,19 @@ read the confidence value at all.
 
 The reason is not that the signal is uninformative. Confidence separates cases
 with missing documentation from every other stratum, replicating across all
-three seeds at z between -3.76 and -4.45. But the boundary at which it
-discriminates sits at 0.95, and the gate sat at 0.80, below the entire range in
-which the signal varies. The failure is threshold placement, not degeneracy.
+three seeds at z between -3.92 and -4.59 (tie-corrected). But the boundary at
+which it discriminates sits at 0.95, and the gate sat at 0.80, at the bottom
+edge of the range in which the signal varies. The failure is threshold placement, not degeneracy.
 
 Raising the threshold to 0.99 does buy safety: five of eight false approvals
 prevented, at thirty-two additional reviews and a fall in autonomous coverage
-from 0.506 to 0.328. Three false approvals survive every threshold, emitted at
-maximal confidence by a model that never accounted for a criterion it had not
-discussed.
+from 0.506 to 0.328. Three false approvals survive a threshold of 0.99, and two
+of them were emitted at confidence 1.0, so no threshold catches them.
+
+Six of the eight false approvals came from cases where a criterion of the
+governing policy never reached the model, even though the right policy was
+always retrieved. A completeness check evaluated by code catches those six at
+seventeen additional reviews (see `analysis/`).
 
 ## The system
 
@@ -84,8 +88,9 @@ treat the labels as internally consistent rather than as validated ground truth.
 | Retrieval hit@3 | 1.000, bit-identical across seeds |
 | Escalation recall, confidence gate alone | 0.000 |
 | Autonomous denials | 0 in 180 case-runs |
-| PHI spans surviving redaction | 0 in 180 case-runs |
-| Median end-to-end latency | 2.3s, p95 7.1s |
+| Full names or record numbers surviving redaction | 0 in 180 case-runs |
+| Partial surnames surviving redaction | 57 of 180 case-runs (hyphenated names) |
+| Median end-to-end latency | 2.3s, p95 6.6s |
 
 Headline error capture is reported decomposed, not aggregate. The output
 contract admits only `approved` and `denied` and cannot express
@@ -101,7 +106,11 @@ records, not 150-word notes, so these results bound feasibility rather than
 establish clinical readiness. With nine genuine decision errors across three
 seeds, every error-conditioned statistic here is underpowered. Confidence is
 elicited rather than measured: token log-probabilities are not read. Redaction
-is pattern-based and is not de-identification.
+is pattern-based and is not de-identification; the name pattern stops at a
+hyphen, so the second half of a hyphenated surname survives (19 of 60 notes).
+The decision parser checks for an approval line before a denial line, so a
+draft containing both would bypass the no-autonomous-denial rule (this did not
+happen in any run). The three runs are unseeded repeats, not reproducible seeds.
 
 ## Paper
 
