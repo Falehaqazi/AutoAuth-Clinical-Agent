@@ -4,9 +4,11 @@
 import json, os
 from langchain_community.vectorstores import FAISS
 from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_core.embeddings import Embeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-POLICY_PATH = os.getenv("SYNTHPA_POLICIES", "synthpa60/policies.jsonl")
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+POLICY_PATH = os.getenv("SYNTHPA_POLICIES", os.path.join(_REPO_ROOT, "synthpa60", "policies.jsonl"))
 
 
 def _render(p: dict) -> str:
@@ -37,6 +39,30 @@ def load_policies():
     return _policies
 
 
+class _OnnxMiniLM(Embeddings):
+    """ONNX export of all-MiniLM-L6-v2, for hosts too small for PyTorch."""
+
+    def __init__(self):
+        from fastembed import TextEmbedding
+        self._model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2", threads=1)
+        # Match the 256-token limit of the PyTorch build.
+        self._model.model.tokenizer.enable_truncation(max_length=256)
+
+    def embed_documents(self, texts):
+        return [v.tolist() for v in self._model.embed(texts, batch_size=8)]
+
+    def embed_query(self, text):
+        return self.embed_documents([text])[0]
+
+
+def _build_embeddings():
+    """The evaluation uses the PyTorch build, which is the default. The hosted
+    demo sets AUTOAUTH_EMBEDDINGS=onnx because PyTorch needs more than 512 MB."""
+    if os.getenv("AUTOAUTH_EMBEDDINGS") == "onnx":
+        return _OnnxMiniLM()
+    return HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+
+
 def get_vectorstore():
     """Build the FAISS index once and cache it."""
     global _vectorstore
@@ -54,8 +80,7 @@ def get_vectorstore():
             metas.append({"policy_id": p["policy_id"], "code": p["code"],
                           "title": p["title"], "chunk_id": f"{p['policy_id']}_{i}"})
 
-    embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
-    _vectorstore = FAISS.from_texts(texts, embeddings, metadatas=metas)
+    _vectorstore = FAISS.from_texts(texts, _build_embeddings(), metadatas=metas)
     return _vectorstore
 
 

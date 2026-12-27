@@ -19,13 +19,10 @@ st.markdown("""
 # --- API HELPERS ---
 API_BASE_URL = "https://autoauth-clinical-agent.onrender.com"
 
-def trigger_analysis(fhir_data, policy_text):
+def trigger_analysis(fhir_data):
     try:
-        payload = {
-            "fhir_bundle": fhir_data,
-            "policy": policy_text
-        }
-        response = requests.post(f"{API_BASE_URL}/analyze", json=payload)
+        response = requests.post(f"{API_BASE_URL}/analyze", json={"fhir_bundle": fhir_data})
+        response.raise_for_status()
         return response.json()
     except Exception as e:
         return {"error": str(e)}
@@ -39,7 +36,7 @@ def fetch_logs():
 
 # --- SIDEBAR: OBSERVABILITY (Requirement 3) ---
 st.sidebar.title("🛠️ System Health")
-st.sidebar.info("Connected to FastAPI Backend: `v1.0.0` (Stable)")
+st.sidebar.info("Connected to FastAPI Backend: `v2.1` (LangGraph)")
 
 logs = fetch_logs()
 if logs:
@@ -65,7 +62,7 @@ with tab1:
         st.subheader("📥 Input Clinical Data")
         
         # Scenario Selector for quick demo
-        scenario = st.selectbox("Quick Load Scenario", ["Manual Entry", "Approved Case (Jane Smith)", "Denied Case (John Doe)"])
+        scenario = st.selectbox("Quick Load Scenario", ["Manual Entry", "Approved Case (Jane Smith)", "Escalated Case (John Doe)"])
         
         default_json = {
             "resourceType": "Bundle",
@@ -79,11 +76,11 @@ with tab1:
                 "resourceType": "Bundle",
                 "patient": {"name": "Jane Smith"},
                 "serviceRequest": {"type": "Lumbar MRI"},
-                "clinicalNote": "12 weeks of back pain. Completed 8 weeks of PT with no improvement."
+                "clinicalNote": "Low back pain for 12 weeks. Completed 8 weeks of supervised physical therapy without relief. Exam shows left foot weakness, a focal neurological deficit. No previous lumbar MRI."
             }
 
         fhir_input = st.text_area("FHIR JSON Bundle", value=json.dumps(default_json, indent=2), height=300)
-        policy_input = st.text_area("Insurance Policy Criteria", value="Approve MRI only if: Pain > 6 weeks AND Physical Therapy > 4 weeks.")
+        st.caption("The agent retrieves the matching payer policy itself, from 12 synthetic policies.")
         
         analyze_btn = st.button("🚀 Run AI Pipeline")
 
@@ -93,7 +90,7 @@ with tab1:
             with st.spinner("Executing Backend Pipeline..."):
                 try:
                     data = json.loads(fhir_input)
-                    result = trigger_analysis(data, policy_input)
+                    result = trigger_analysis(data)
                     
                     if "error" in result:
                         st.error(f"Backend Error: {result['error']}")
@@ -102,7 +99,8 @@ with tab1:
                         if result['decision'] == "APPROVED":
                             st.success(f"### DECISION: {result['decision']}")
                         else:
-                            st.error(f"### DECISION: {result['decision']}")
+                            st.warning(f"### DECISION: {result['decision']}")
+                            st.caption(f"Sent to a human reviewer. Reason: {result.get('escalation_reason')}")
                         
                         # Traceability Metadata (Requirement 2)
                         with st.container():
@@ -111,7 +109,8 @@ with tab1:
                                 <b>Case UUID:</b> <code>{result['case_id']}</code><br>
                                 <b>Timestamp:</b> {result['timestamp']}<br>
                                 <b>Schema Version:</b> {result.get('schema_version', 'v1.0')}<br>
-                                <b>AI Confidence:</b> {int(result['confidence']*100)}%
+                                <b>AI Confidence:</b> {int(result['confidence']*100)}%<br>
+                                <b>Policy sections used:</b> {', '.join(result.get('retrieved_chunk_ids') or [])}
                             </div>
                             """, unsafe_allow_html=True)
                             

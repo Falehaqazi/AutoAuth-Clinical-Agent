@@ -2,6 +2,7 @@
 # FastAPI backend wired to the LangGraph agent.
 
 import os
+import sys
 import json
 import uuid
 import logging
@@ -11,6 +12,11 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
+
+# Render starts this file from inside backend/, so put the repository root on
+# the path. The hosted demo also uses the light build of the embedding model.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("AUTOAUTH_EMBEDDINGS", "onnx")
 
 from backend.agent import graph
 
@@ -89,6 +95,8 @@ async def analyze_claim(request: AnalysisRequest):
         "escalation_reason": result.get("escalation_reason"),
         "critique_verdict": result.get("critique_verdict"),
         "revision_count": result.get("revision_count", 0),
+        "retrieved_chunk_ids": result.get("retrieved_chunk_ids"),
+        "retrieval_scores": result.get("retrieval_scores"),
         "schema_version": "v2.1-langgraph",
         "status": "COMPLETED",
     }
