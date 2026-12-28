@@ -12,7 +12,7 @@ st.markdown("""
     <style>
     .main { background-color: #f5f7f9; }
     .stButton>button { width: 100%; border-radius: 5px; height: 3em; background-color: #007bff; color: white; }
-    .status-box { padding: 20px; border-radius: 10px; border: 1px solid #e0e0e0; background-color: white; }
+    .status-box { padding: 20px; border-radius: 10px; border: 1px solid #e0e0e0; background-color: white; color: #222222; }
     </style>
     """, unsafe_allow_html=True)
 
